@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Cat Runner</title>
+<style>
+body{
+    margin:0;background:#111;
+    display:flex;justify-content:center;align-items:center;
+    height:100vh;font-family:monospace;
+}
+canvas{
+    image-rendering:pixelated;
+    background:#7ec0ee;
+    border:4px solid #000;
+}
+#overlay{
+    position:absolute;color:#fff;text-align:center;display:none;
+}
+button{padding:8px 16px;font-size:16px;cursor:pointer;}
+</style>
+</head>
+<body>
+
+<canvas id="game" width="900" height="240"></canvas>
+
+<div id="overlay">
+    <h2>GAME OVER</h2>
+    <p id="scoreText"></p>
+    <button onclick="restart()">再玩一次</button>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+// ================= 基本 =================
+const groundY = 180;
+let speed = 4;
+let distance = 0;
+let gameOver = false;
+
+// ================= 物理 =================
+const gravity = 0.58;
+const JUMP_START_VELOCITY = -6.5;
+const JUMP_HOLD_FORCE = -0.35;
+const MAX_JUMP_HOLD_FRAMES = 10;
+
+// ================= hitbox =================
+const CAT_HEIGHT = 32;
+const SLIDE_HEIGHT = 18;
+
+// ================= 貓 =================
+const cat = {
+    x:60, y:groundY-CAT_HEIGHT,
+    w:32, h:CAT_HEIGHT,
+    vy:0,
+    jumping:false,
+    sliding:false,
+    holdingJump:false,
+    jumpHoldFrames:0,
+    frame:0, frameTimer:0
+};
+
+// ================= 遊戲物件 =================
+let hearts = 3;
+const obstacles = [];
+let lastObstacleX = 0;
+
+// ================= 按鍵狀態 =================
+let downPressed = false;
+document.addEventListener("keydown", e=>{
+    if(gameOver) return;
+    if(e.code==="Space" && !cat.jumping){
+        cat.vy = JUMP_START_VELOCITY;
+        cat.jumping = true;
+        cat.holdingJump = true;
+        cat.jumpHoldFrames = 0;
+    }
+    if(e.code==="ArrowDown") downPressed = true;
+});
+document.addEventListener("keyup", e=>{
+    if(e.code==="Space") cat.holdingJump = false;
+    if(e.code==="ArrowDown") downPressed = false;
+});
+
+// ================= 繪製貓 =================
+function drawCat(f,x,y,slide){
+    if(slide){
+        // 🟢 滑鏟專用影格
+        ctx.fillStyle="#f4a460";
+        ctx.fillRect(x+4,y+16,24,6); // 身體
+        ctx.fillRect(x+16,y+10,10,6); // 頭
+        ctx.fillRect(x+2,y+16,4,4); // 前腳
+        ctx.fillRect(x+24,y+16,4,4); // 後腳
+    }else{
+        const oy = 0;
+        ctx.fillStyle="#f4a460";
+        ctx.fillRect(x+6,y+12+oy,20,10);
+        ctx.fillRect(x+18,y+4+oy,10,10);
+        ctx.fillRect(x+18,y+2+oy,3,4);
+        ctx.fillRect(x+25,y+2+oy,3,4);
+        ctx.fillRect(x+2,y+14+oy,4,4);
+        ctx.fillStyle="#8b4513";
+        if(f===0){
+            ctx.fillRect(x+8,y+22+oy,4,8);
+            ctx.fillRect(x+20,y+22+oy,4,8);
+        }else if(f===1){
+            ctx.fillRect(x+8,y+24+oy,4,6);
+            ctx.fillRect(x+20,y+20+oy,4,10);
+        }else{
+            ctx.fillRect(x+8,y+20+oy,4,10);
+            ctx.fillRect(x+20,y+24+oy,4,6);
+        }
+    }
+}
+
+// ================= 障礙生成 =================
+const MIN_GAP = 160;
+const MAX_GAP = 300;
+
+function spawnObstacle(){
+    const gap = MIN_GAP + Math.random()*(MAX_GAP-MIN_GAP);
+    lastObstacleX = canvas.width + gap;
+
+    const isSlide = Math.random()<0.45;
+    if(isSlide){
+        obstacles.push({
+            x:canvas.width,
+            y:groundY-38,
+            w:28,h:20,
+            type:"slide"
+        });
+    }else{
+        const heights=[16,24,32];
+        const h=heights[Math.floor(Math.random()*heights.length)];
+        obstacles.push({
+            x:canvas.width,
+            y:groundY-h,
+            w:28,h,
+            type:"jump"
+        });
+    }
+}
+
+// ================= 碰撞 =================
+function hit(a,b){
+    return a.x<b.x+b.w &&
+           a.x+a.w>b.x &&
+           a.y<b.y+b.h &&
+           a.y+a.h>b.y;
+}
+
+// ================= 結束 =================
+const overlay=document.getElementById("overlay");
+function endGame(){
+    gameOver=true;
+    overlay.style.display="block";
+    document.getElementById("scoreText").innerText=`距離 ${Math.floor(distance)} m`;
+}
+function restart(){
+    speed=4; distance=0; hearts=3;
+    obstacles.length=0;
+    cat.y=groundY-CAT_HEIGHT;
+    cat.h=CAT_HEIGHT;
+    cat.vy=0;
+    cat.jumping=false;
+    cat.sliding=false;
+    gameOver=false;
+    overlay.style.display="none";
+    loop();
+}
+
+// ================= 主迴圈 =================
+function loop(){
+    if(gameOver) return;
+
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle="#3b2f2f";
+    ctx.fillRect(0,groundY,canvas.width,4);
+
+    // 跳躍控制
+    if(cat.holdingJump && cat.jumpHoldFrames<MAX_JUMP_HOLD_FRAMES){
+        cat.vy += JUMP_HOLD_FORCE;
+        cat.jumpHoldFrames++;
+    }
+
+    cat.y += cat.vy;
+    cat.vy += gravity;
+
+    if(cat.y >= groundY - cat.h){
+        cat.y = groundY - cat.h;
+        cat.vy = 0;
+        cat.jumping = false;
+        cat.holdingJump = false;
+    }
+
+    // 🟢 長按下鍵滑鏟
+    if(downPressed){
+        if(!cat.sliding){
+            cat.sliding = true;
+            cat.h = SLIDE_HEIGHT;
+            cat.y = Math.min(cat.y, groundY - cat.h);
+        }
+    }else{
+        if(cat.sliding){
+            cat.sliding = false;
+            cat.h = CAT_HEIGHT;
+            cat.y = groundY - cat.h;
+        }
+    }
+
+    // 更新動畫影格
+    if(cat.sliding){
+        cat.frame = 3; // 滑鏟影格
+    }else if(!cat.jumping && ++cat.frameTimer>7){
+        cat.frame=(cat.frame+1)%3; // 跑動 0~2
+        cat.frameTimer=0;
+    }
+
+    drawCat(cat.frame,cat.x,cat.y,cat.sliding);
+
+    // 更新障礙物
+    obstacles.forEach((o,i)=>{
+        o.x -= speed;
+        ctx.fillStyle="#8b5a2b";
+        ctx.fillRect(o.x,o.y,o.w,o.h);
+        if(hit(cat,o)){
+            obstacles.splice(i,1);
+            if(--hearts<=0) endGame();
+        }
+    });
+
+    // 生成新障礙
+    if(obstacles.length===0 || canvas.width - obstacles[obstacles.length-1].x >= MIN_GAP){
+        spawnObstacle();
+    }
+
+    // 加速
+    if(Math.floor(distance)%50===0 && Math.floor(distance)!==0){
+        speed = 4 + Math.floor(distance/50)*0.45;
+    }
+
+    // UI
+    ctx.font="16px monospace";
+    for(let i=0;i<3;i++)
+        ctx.fillText(i<hearts?"❤":"♡",10+i*20,20);
+    ctx.fillText(`距離 ${Math.floor(distance)}m`,740,20);
+    ctx.fillText(`速度 ${speed.toFixed(1)}`,740,40);
+
+    distance+=0.1;
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
